@@ -377,15 +377,30 @@
     var done = false, tries = 0, to = setTimeout(function () { if (!done) { done = true; if (!shown) bad('Timed out. Check the connection and refresh.'); } }, 90000);
     (function go() {
       tries++;
-      fetch(apiUrl(api, opts.server), { method: 'POST', redirect: 'follow', cache: 'no-store', body: JSON.stringify(opts.fresh ? { fn: fn, args: args, o: api.owner || '', nc: 1 } : { fn: fn, args: args, o: api.owner || '' }) })
-        .then(function (r) { return r.text(); })
-        .then(function (t) { if (done) return; var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
-          done = true; clearTimeout(to);
-          if (!j) { if (!shown) bad('The server sent something unexpected.'); return; }
-          if (!j.ok) { if (!shown) bad(j.e || 'The server said no'); return; }
-          if (ck) { try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), r: j.r })); } catch (e) { /* phone storage full */ } }
-          ok(j.r, false); })
-        .catch(function () { if (done) return; if (tries < 2) { setTimeout(go, 1200); return; } done = true; clearTimeout(to); if (!shown) bad('Could not reach the server.'); });
+      var urls = [apiUrl(api, opts.server)];
+      if (!opts.server && urls[0] !== api.url) urls.push(api.url); // retry Apps Script if Oracle has an out-of-date owner key
+      var payload = JSON.stringify(opts.fresh ? { fn: fn, args: args, o: api.owner || '', nc: 1 } : { fn: fn, args: args, o: api.owner || '' });
+      function ask(n) {
+        fetch(urls[n], { method: 'POST', redirect: 'follow', cache: 'no-store', body: payload })
+          .then(function (r) { return r.text(); })
+          .then(function (t) {
+            if (done) return;
+            var j = null; try { j = JSON.parse(t); } catch (e) { j = null; }
+            if (j && !j.ok && j.e === 'Not allowed' && n + 1 < urls.length) { ask(n + 1); return; }
+            done = true; clearTimeout(to);
+            if (!j) { if (!shown) bad('The server sent something unexpected.'); return; }
+            if (!j.ok) { if (!shown) bad(j.e || 'The server said no'); return; }
+            if (ck) { try { localStorage.setItem(ck, JSON.stringify({ t: Date.now(), r: j.r })); } catch (e) { /* phone storage full */ } }
+            ok(j.r, false);
+          })
+          .catch(function () {
+            if (done) return;
+            if (n + 1 < urls.length) { ask(n + 1); return; }
+            if (tries < 2) { setTimeout(go, 1200); return; }
+            done = true; clearTimeout(to); if (!shown) bad('Could not reach the server.');
+          });
+      }
+      ask(0);
     })();
   }
 
